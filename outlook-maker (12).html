@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Outlook maker</title>
+<style>
+:root{color-scheme:light;--bg:#e9eef2;--ink:#14202b;--land:#fbfcfd;--line:#8a9aa8}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101a24;--ink:#e6eef5;--land:#1b2937;--line:#60768a}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.45 "Trebuchet MS",sans-serif}
+main{max-width:1000px;margin:auto}h1{margin:0 0 10px}
+select,button{font:inherit;padding:7px 10px;margin:0 6px 8px 0}
+svg{width:100%;height:auto;display:block}
+#key span{display:inline-block;padding:3px 10px;margin:0 4px 4px 0;color:#14202b;border-radius:3px}
+#info{min-height:3em}
+</style></head><body><main>
+<h1>Outlook maker</h1>
+<select id="model" aria-label="Model">
+<option value="gfs_seamless">GFS / HRRR (US)</option>
+<option value="icon_seamless">ICON (Germany)</option>
+<option value="gem_seamless">GEM (Canada)</option></select>
+<select id="hz" aria-label="Outlook type"><option value="cat">Overall</option><option value="torn">Tornado</option><option value="hail">Hail</option><option value="wind">Wind</option><option value="hazards">Hazards</option><option value="flood">Flood</option><option value="snow">Heavy snow</option><option value="vis">Visibility</option><option value="fire">Fire weather</option><option value="dust">Dust devil</option><option value="hurricane">Hurricane</option><option value="heat">Heat</option><option value="cold">Wind chill</option><option value="ice">Freezing rain</option><option value="frost">Frost and freeze</option><option value="porch">Porch sitting</option><option value="squirrel">🐿️ Squirrel activity</option></select>
+<label>From <select id="from"></select></label>
+<label>To <select id="to"></select></label>
+<button id="lite" aria-pressed="false">Lite mode: off</button>
+<button id="go">Draw outlook</button>
+<div id="status" role="status">Pick a model and time range, then draw.</div>
+<svg id="map" viewBox="0 0 975 610" role="img" aria-label="Severe storm outlook map"></svg>
+<div id="key"></div><div id="info">Click the map to see the ingredients at that spot.</div>
+<p><small>Automated and unofficial. For real warnings and forecasts, use the National Weather Service and the Storm Prediction Center. Data: Open-Meteo. Shear is estimated from 10 m to 500 hPa winds.</small></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script>
+let NX=18,NY=10,lite=false;
+// [west, south, lon step, lat step, map projection]
+const RG={us:[-125,25,2.5,2,()=>d3.geoConicEqualArea().parallels([29.5,45.5]).rotate([96,0])],
+ eok:[-96,34.75,0.45/23,0.36/12,()=>d3.geoMercator()],
+ atlantic:[-100,5,4,4,()=>d3.geoMercator()]};
+let G,pts,proj,path,region;
+function setRegion(k){
+  region=k;[NX,NY]=k==="eok"?[4,4]:[18,10];const b=RG[k];G=[b[0],b[1],b[2]*23/(NX-1),b[3]*12/(NY-1),b[4]];pts=[];
+  for(let j=0;j<NY;j++)for(let i=0;i<NX;i++)pts.push([G[0]+i*G[2],G[1]+j*G[3]]);
+  proj=G[4]().fitExtent([[10,10],[965,600]],{type:"MultiPoint",coordinates:pts}).clipExtent([[0,0],[975,610]]);
+  path=d3.geoPath(proj);
+}
+const wanted=()=>lite?"eok":$("hz").value==="hurricane"?"atlantic":"us";
+const LV=[["Storms","#b5e3b0"],["Marginal","#5fbf62"],["Slight","#f6e45c"],["Enhanced","#f2a541"],["Moderate","#e8574c"],["High","#e862d6"]];
+const $=id=>document.getElementById(id);
+const C=["#5fbf62","#b58a5a","#f6e45c","#e8574c","#e862d6"];
+const HZ={cat:LV,
+ torn:[2,5,10,15,30].map((n,i)=>[n+"% tornado",C[i]]),
+ hail:[5,15,30,45].map((n,i)=>[n+"% hail",C[i+1]]),
+ wind:[5,15,30,45].map((n,i)=>[n+"% wind",C[i+1]]),
+ squirrel:[["Napping","#d9d9d9"],["Casual scurrying","#bfe3a0"],["Elevated nut business","#f6e45c"],["Feral","#f2a541"],["NUTPOCALYPSE","#e862d6"]],
+ dust:[["Possible","#e8d3a2"],["Likely","#d9a75a"],["Frequent","#b5702c"]],
+ hurricane:[["Tropical storm winds (39+ mph)","#7fbcf5"],["Hurricane winds (74+ mph)","#f2a541"],["Major hurricane winds (111+ mph)","#e862d6"]],
+ heat:[["Heat index 90°F+","#f6e45c"],["103°F+","#f2a541"],["115°F+","#e8574c"]],
+ cold:[["Feels 20°F or less","#bfe3ff"],["0°F or less","#7fbcf5"],["-20°F or less","#8f94f0"],["-40°F or less","#e862d6"]],
+ ice:[["Light ice possible","#f4b8d8"],["0.1 in+","#e879b0"],["0.25 in+","#c2408a"]],
+ frost:[["Frost possible (36°F)","#d4f0f7"],["Freeze (32°F)","#8fd0ea"],["Hard freeze (28°F)","#5a86d6"]],
+ porch:[["Tolerable","#d8ecb0"],["Nice","#9fd873"],["Sweet tea perfection","#f6c45c"]],
+ hazards:[["Drought (dry soil)","#a0703c"],["Rain","#a6e22e"],["Snow","#4a90e2"],["Thunderstorms","#2fae4e"],["Severe thunderstorms","#ffe135"],["Fire","#e5383b"],["Flooding","#14682c"]],
+ flood:[["Marginal (1 in)","#8fd98f"],["Slight (2 in)","#f6e45c"],["Moderate (3 in)","#e8574c"],["High (5 in)","#e862d6"]],
+ snow:[["2+ in","#bfe3ff"],["4+ in","#7fbcf5"],["8+ in","#8f94f0"],["12+ in","#c99af0"]],
+ vis:[["Under 5 mi","#d9d9d9"],["Under 3 mi","#f6e45c"],["Under 1 mi","#f2a541"],["Under ¼ mi","#e862d6"]],
+ fire:[["Elevated","#f6c45c"],["Critical","#f07a4c"],["Extreme","#e862d6"]]};
+const SIG={torn:"Significant tornado (EF2+)",hail:"Significant hail (2 in+)",wind:"Significant wind (75 mph+)"};
+const key=z=>$("key").innerHTML=HZ[z].map(l=>`<span style="background:${l[1]}">${l[0]}</span>`).join("")+(SIG[z]?`<span style="background:repeating-linear-gradient(45deg,#fff 0 7px,#888 7px 9px)">${SIG[z]}</span>`:"");
+key("cat");
+
+
+const t0=new Date().setUTCHours(0,0,0,0);
+for(let h=0;h<168;h++){
+  const d=new Date(t0+h*36e5),v=d.toISOString().slice(0,16);
+  const label=d.toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric"})+` (${v.slice(11,13)}Z)`;
+  $("from").add(new Option(label,v));$("to").add(new Option(label,v));
+}
+$("from").selectedIndex=12;$("to").selectedIndex=36;
+
+const svg=d3.select("#map"),cache={};
+let shown=null,us=null,world=null;
+
+// thresholds: [min CAPE, min shear kt, min CAPE×shear, min dewpoint °C]
+const T=[[100,0,0,-99],[250,30,10000,8],[400,30,25000,12],[800,35,50000,15],[1500,45,100000,17],[3000,55,200000,20]];
+const level=(c,s,td)=>T.reduce((best,t,i)=>c>=t[0]&&s>=t[1]&&c*s>=t[2]&&td>=t[3]?i+1:best,0);
+
+// keeps downloads in the browser; resolves to nothing if storage is unavailable
+function store(key,val){
+  return new Promise(done=>{
+    try{
+      const open=indexedDB.open("outlooks",1);
+      open.onupgradeneeded=()=>open.result.createObjectStore("d");
+      open.onerror=()=>done();
+      open.onsuccess=()=>{
+        const os=open.result.transaction("d",val?"readwrite":"readonly").objectStore("d");
+        const q=val?os.put(val,key):os.get(key);
+        q.onsuccess=()=>done(q.result);q.onerror=()=>done();
+      };
+    }catch(e){done();}
+  });
+}
+
+async function load(model){
+  const id=model+region+NX;
+  if(cache[id]&&Date.now()-cache[id].at<36e5)return cache[id].all;
+  const saved=await store(id);
+  if(saved&&Date.now()-saved.at<36e5)return (cache[id]=saved).all;
+  const vars="cape,dew_point_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_speed_500hPa,wind_direction_500hPa,temperature_2m,wind_speed_850hPa,wind_direction_850hPa,visibility,snowfall,soil_moisture_10_to_40cm";
+  const all=[];
+  for(let k=0;k<pts.length;k+=104){
+    $("status").textContent=`Downloading model data: ${k} of ${pts.length} points`;
+    const p=pts.slice(k,k+104);
+    let r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.map(a=>a[1])}&longitude=${p.map(a=>a[0])}&hourly=${vars}&models=${model}&forecast_days=7&timezone=UTC&wind_speed_unit=kn`);
+    let d=await r.json();
+    if(/minutely/i.test(d.reason||"")){
+      $("status").textContent="Per-minute limit reached. Retrying in 65 seconds…";
+      await new Promise(ok=>setTimeout(ok,65000));
+      k-=104;continue;
+    }
+    if(!r.ok||d.error)throw Error(d.reason||r.status);
+    all.push(...[].concat(d));
+  }
+  all.forEach(l=>{const h=l.hourly,e=(x)=>Math.exp(17.625*x/(243.04+x));
+    h.relative_humidity_2m=h.temperature_2m.map((t,i)=>t==null||h.dew_point_2m[i]==null?null:Math.round(100*e(h.dew_point_2m[i])/e(t)));});
+  store(id,cache[id]={at:Date.now(),all});
+  return all;
+}
+
+// highest matching step: each row is [test values...]
+const step=(rows,test)=>rows.reduce((best,row,i)=>test(row)?i+1:best,0);
+// [CAPE, deep shear, low shear, max temp-dewpoint spread °C]
+const TOR=[[100,30,20,14],[250,35,25,11],[500,40,30,9],[1000,45,35,8],[2000,50,40,6]];
+const HAIL=[[500,25],[1000,35],[2000,40],[3000,50]];
+// [CAPE, 850 hPa wind] or [CAPE, deep shear]
+const WIND=[[250,30,1000,20],[500,40,1500,30],[750,50,2500,35],[1000,60,3500,45]];
+const uv=(s,d)=>[-s*Math.sin(d*Math.PI/180),-s*Math.cos(d*Math.PI/180)];
+const diff=(a,b)=>Math.hypot(b[0]-a[0],b[1]-a[1]);
+
+// worst conditions in the chosen range, tracked separately for each hazard
+function analyze(loc,from,to){
+  const h=loc.hourly,out={};
+  const local=t=>(+h.time[t].slice(11,13)+Math.round(loc.longitude/15)+24)%24;
+  for(const z of [...Object.keys(HZ),"tstm"])out[z]={lv:0,n:0,score:-1,sig:false,note:""};
+  const put=(z,lv,score,t,note)=>{
+    const o=out[z];o.n++;
+    if(lv*1e9+score>o.score)Object.assign(o,{lv,score:lv*1e9+score,note:`${note} (${h.time[t]}Z)`});
+  };
+  const has=(t,...n)=>n.every(k=>h[k][t]!=null);
+  let iceSum=0,iceN=0,rainSum=0,snowSum=0,rainN=0,snowN=0,max6=0;
+  for(let t=0;t<h.time.length;t++){
+    if(h.time[t]<from||h.time[t]>to)continue;
+    if(has(t,"precipitation")){
+      rainSum+=h.precipitation[t];rainN++;
+      let six=0;for(let i=t;i>t-6&&i>=0&&h.time[i]>=from;i--)six+=h.precipitation[i]||0;
+      max6=Math.max(max6,six);
+    }
+    if(has(t,"snowfall")){snowSum+=h.snowfall[t];snowN++;}
+    if(has(t,"visibility")){
+      const v=h.visibility[t];
+      put("vis",step([8047,4828,1609,402],x=>v<x),1e6-v,t,`visibility ${(v/1609).toFixed(1)} mi`);
+    }
+    if(has(t,"relative_humidity_2m","wind_speed_10m","temperature_2m","precipitation")){
+      const rh=h.relative_humidity_2m[t],w=h.wind_speed_10m[t];
+      let wet=0;for(let i=Math.max(0,t-23);i<=t;i++)wet+=h.precipitation[i]||0;
+      const lv=wet<2.5&&h.temperature_2m[t]>5?step([[30,13],[20,17],[12,25]],x=>rh<=x[0]&&w>=x[1]):0;
+      put("fire",lv,w*(100-rh),t,`humidity ${rh}%, wind ${Math.round(w*1.15)} mph`);
+    }
+    if(has(t,"temperature_2m","wind_speed_10m","precipitation")){
+      const c=h.temperature_2m[t],w=h.wind_speed_10m[t],hr=local(t);
+      let lv=1;
+      if(hr>=7&&hr<=17&&h.precipitation[t]<0.2)lv+=1+(c>2&&c<29)+(c>10&&c<24)+(w<8);
+      put("squirrel",lv,c,t,`${Math.round(c*1.8+32)}°F, wind ${Math.round(w*1.15)} mph. Guard your bird feeder accordingly`);
+    }
+    if(has(t,"temperature_2m","dew_point_2m","wind_speed_10m","precipitation")){
+      const c=h.temperature_2m[t],td=h.dew_point_2m[t],w=h.wind_speed_10m[t],hr=local(t);
+      const dry=hr>=10&&hr<=17&&h.precipitation[t]<0.1&&w<=12;
+      put("dust",dry?step([[27,15],[32,20],[37,25]],x=>c>=x[0]&&c-td>=x[1]):0,c-td,t,`${Math.round(c*1.8+32)}°F, dewpoint ${Math.round(td*1.8+32)}°F, wind ${Math.round(w*1.15)} mph`);
+      put("hurricane",c>=22&&td>=21?step([34,64,96],x=>w>=x):0,w,t,`sustained wind ${Math.round(w*1.15)} mph`);
+    }
+    if(has(t,"temperature_2m","dew_point_2m","wind_speed_10m","precipitation","snowfall")){
+      const c=h.temperature_2m[t],f=c*1.8+32,w=h.wind_speed_10m[t],mph=w*1.151,pr=h.precipitation[t];
+      const rh=100*Math.exp(17.625*h.dew_point_2m[t]/(243.04+h.dew_point_2m[t])-17.625*c/(243.04+c));
+      const hi=f<80?f:-42.379+2.04901523*f+10.14333127*rh-.22475541*f*rh-.00683783*f*f-.05481717*rh*rh+.00122874*f*f*rh+.00085282*f*rh*rh-.00000199*f*f*rh*rh;
+      const wc=f<=50&&mph>3?35.74+.6215*f-35.75*mph**.16+.4275*f*mph**.16:f;
+      put("heat",step([90,103,115],x=>hi>=x),hi,t,`heat index ${Math.round(hi)}°F`);
+      put("cold",step([20,0,-20,-40],x=>wc<=x),-wc,t,`feels like ${Math.round(wc)}°F`);
+      put("frost",step([36,32,28],x=>f<=x),-f,t,`temperature ${Math.round(f)}°F`);
+      const hr=local(t),ok=hr>=8&&hr<=22&&pr<.1&&f>=60&&f<=85&&mph<=18;
+      put("porch",ok?1+(f>=65&&f<=80&&rh<70)+(f>=68&&f<=77&&rh<60&&mph<=10):0,-Math.abs(f-72),t,`${Math.round(f)}°F, humidity ${Math.round(rh)}%`);
+      if(c<=0&&h.snowfall[t]===0)iceSum+=pr;
+      iceN++;
+    }
+    const names="cape,dew_point_2m,temperature_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_speed_850hPa,wind_direction_850hPa,wind_speed_500hPa,wind_direction_500hPa".split(",");
+    if(!has(t,...names))continue;
+    const [cape,td,temp,,s0,d0,s8,d8,s5,d5]=names.map(n=>h[n][t]),sfc=uv(s0,d0);
+    const shear=diff(sfc,uv(s5,d5)),low=diff(sfc,uv(s8,d8)),spread=temp-td;
+    const rain=Math.max(...[t-1,t,t+1].map(i=>h.precipitation[i]||0))>=0.2;
+    const torn=rain&&td>=10?step(TOR,x=>cape>=x[0]&&shear>=x[1]&&low>=x[2]&&spread<=x[3]):0;
+    const hail=rain?step(HAIL,x=>cape>=x[0]&&shear>=x[1]):0;
+    const wind=rain?step(WIND,x=>(cape>=x[0]&&s8>=x[1])||(cape>=x[2]&&shear>=x[3])):0;
+    const cat=rain?Math.max(level(cape,shear,td),torn&&torn+1,hail&&hail+1,wind&&wind+1):0;
+    const tstm=rain&&cape>=100?(cat>=2?2:1):0;
+    const note=`CAPE ${Math.round(cape)} J/kg, deep shear ${Math.round(shear)} kt, low-level shear ${Math.round(low)} kt, dewpoint ${Math.round(td*1.8+32)}°F`;
+    const lv={cat,torn,hail,wind,tstm};
+    for(const z in lv)put(z,lv[z],cape*shear,t,note);
+    out.torn.sig||=torn>=3&&cape>=1500&&shear>=45&&low>=30&&spread<=10;
+    out.hail.sig||=hail>=2&&cape>=2500&&shear>=45;
+    out.wind.sig||=wind>=2&&((cape>=2500&&shear>=45&&s8>=40)||(cape>=500&&s8>=60));
+  }
+  if(rainN){
+    const amt=Math.max(max6,rainSum/1.5);
+    Object.assign(out.flood,{lv:step([25,50,75,125],x=>amt>=x),n:rainN,note:`${(rainSum/25.4).toFixed(1)} in total, up to ${(max6/25.4).toFixed(1)} in within 6 hours`});
+  }
+  if(snowN)Object.assign(out.snow,{lv:step([5,10,20,30],x=>snowSum>=x),n:snowN,note:`${(snowSum/2.54).toFixed(1)} in of snow`});
+  if(iceN)Object.assign(out.ice,{lv:iceSum>=6.35?3:iceSum>=2.54?2:iceSum>0?1:0,n:iceN,note:`about ${(iceSum/25.4).toFixed(2)} in of rain falling below freezing`});
+  const soil=(h.soil_moisture_10_to_40cm||[]).find(x=>x!=null);
+  const on=[soil!=null&&soil<0.14,rainSum>=2.5,snowSum>=2.5,out.tstm.lv>=1,out.tstm.lv>=2,out.fire.lv>=1,out.flood.lv>=1];
+  const list=HZ.hazards.filter((_,i)=>on[i]).map(x=>x[0]);
+  Object.assign(out.hazards,{lv:list.length?1:0,n:rainN,list,note:soil==null?"No soil data from this model, so drought is unknown":"Overlapping hazards are all listed here"});
+  on.forEach((v,i)=>out.hazards["h"+i]=+v);
+  return out;
+}
+
+function draw(res,z){
+  const L=HZ[z];key(z);
+  const S=4,W=(NX-1)*S+1,H=(NY-1)*S+1;
+  const field=key_=>{const g=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const i=Math.min(Math.floor(x/S),NX-2),j=Math.min(Math.floor(y/S),NY-2),fx=x/S-i,fy=y/S-j;
+    const v=(a,b)=>res[b*NX+a][z][key_];
+    g.push((v(i,j)*(1-fx)+v(i+1,j)*fx)*(1-fy)+(v(i,j+1)*(1-fx)+v(i+1,j+1)*fx)*fy);
+  }
+  return g;};
+  const g=field("lv");
+  const toXY=([x,y])=>proj([G[0]+(x-.5)*G[2]/S,G[1]+(y-.5)*G[3]/S]);
+  svg.selectAll("*").remove();
+  const nation=topojson.feature(world,world.objects.countries);
+
+  svg.append("clipPath").attr("id","land").append("path").attr("d",path(region==="eok"?topojson.feature(us,us.objects.states.geometries.find(g=>g.properties.name==="Oklahoma")):nation));
+  svg.append("path").attr("d",path(nation)).style("fill","var(--land)");
+  const layer=svg.append("g").attr("clip-path",z==="hurricane"?null:"url(#land)");
+  if(z==="hazards")L.forEach((l,k)=>{
+    const c=d3.contours().size([W,H]).contour(field("h"+k),.5);
+    layer.append("path").attr("d",c.coordinates.flat().map(q=>"M"+q.map(toXY).join("L")+"Z").join("")).attr("fill",l[1]).attr("fill-rule","evenodd").attr("stroke","#14202b");
+  });
+  else d3.contours().size([W,H]).thresholds(L.map((_,k)=>k+.5))(g).forEach((c,k)=>{
+    const d=c.coordinates.flat().map(r=>"M"+r.map(toXY).join("L")+"Z").join("");
+    layer.append("path").attr("d",d).attr("fill",L[k][1]).attr("fill-rule","evenodd").attr("stroke","#14202b");
+  });
+  if(SIG[z]){
+    const pat=svg.append("pattern").attr("id","hatch").attr("width",8).attr("height",8).attr("patternUnits","userSpaceOnUse").attr("patternTransform","rotate(45)");
+    pat.append("line").attr("y2",8).attr("stroke","#14202b").attr("stroke-width",3);
+    const c=d3.contours().size([W,H]).contour(field("sig").map(Number),.5);
+    layer.append("path").attr("d",c.coordinates.flat().map(q=>"M"+q.map(toXY).join("L")+"Z").join("")).attr("fill","url(#hatch)").attr("fill-rule","evenodd").attr("stroke","#14202b").attr("stroke-width",2);
+  }
+  if(region==="eok"){
+    const [x,y]=proj([-95.77,34.93]);
+    svg.append("circle").attr("cx",x).attr("cy",y).attr("r",8).attr("fill","#14202b").attr("stroke","#fff").attr("stroke-width",3);
+    svg.append("text").attr("x",x+14).attr("y",y+7).style("font-size","24px").attr("fill","#14202b").attr("stroke","#fff").attr("stroke-width",4).attr("paint-order","stroke").text("McAlester");
+  }
+  svg.append("path").attr("d",path(topojson.mesh(world,world.objects.countries))).attr("fill","none").style("stroke","var(--line)");
+  svg.append("path").attr("d",path(topojson.mesh(us,us.objects.states))).attr("fill","none").style("stroke","var(--line)").style("stroke-width",.6);
+}
+
+let range;
+function render(){
+  const z=$("hz").value,L=HZ[z];
+  if(!shown){key(z);return;}
+  draw(shown,z);
+  const max=Math.max(...shown.map(r=>r[z].lv)),{from,to}=range;
+  const hours=(Date.parse(to+"Z")-Date.parse(from+"Z"))/36e5+1,missing=shown.filter(r=>r[z].n<hours).length;
+  $("status").textContent=`Valid ${from.replace("T"," ")}Z to ${to.replace("T"," ")}Z. ${z==="hazards"?"Shown: "+(L.filter((_,i)=>shown.some(p=>p.hazards["h"+i])).map(l=>l[0]).join(", ")||"nothing")+".":"Highest: "+(max?L[max-1][0]:"no risk area")+"."}`+(missing?` ${missing} points are missing some or all hours, so blank areas may be unknown rather than safe.`:"");
+}
+const change=()=>{
+  if(shown&&wanted()!==region){shown=null;svg.selectAll("*").remove();key($("hz").value);$("go").click();}
+  else render();
+};
+$("hz").onchange=change;
+
+$("lite").onclick=()=>{
+  if($("go").disabled)return;
+  lite=!lite;
+  $("lite").textContent="Lite mode: "+(lite?"on":"off");
+  $("lite").setAttribute("aria-pressed",lite);
+  if(shown){shown=null;svg.selectAll("*").remove();$("go").click();}
+};
+
+$("go").onclick=async()=>{
+  $("go").disabled=true;
+  try{
+    if(!us)us=await d3.json("https://cdn.jsdelivr.net/npm/us-atlas@3.0.1/states-10m.json");
+    const model=$("model").value,from=$("from").value,to=$("to").value;
+    if(from>to)throw Error("From is later than To");
+    if(!world)world=await d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json");
+    setRegion(wanted());
+    const data=await load(model);
+    shown=data.map(l=>analyze(l,from,to));
+    range={from,to};
+    render();
+  }catch(e){
+    $("status").textContent="Couldn’t load data: "+e.message+". Check the time range and your internet connection, and open this file in a web browser.";
+  }
+  $("go").disabled=false;
+};
+
+$("map").onclick=e=>{
+  if(!shown)return;
+  const m=d3.pointer(e,$("map")),ll=proj.invert(m);
+  const i=Math.round((ll[0]-G[0])/G[2]),j=Math.round((ll[1]-G[1])/G[3]);
+  if(i<0||j<0||i>=NX||j>=NY)return;
+  const z=$("hz").value,r=shown[j*NX+i][z];
+  $("info").textContent=r.n?`Near ${pts[j*NX+i][1]}°N, ${Math.abs(pts[j*NX+i][0])}°${pts[j*NX+i][0]<0?"W":"E"}: ${z==="hazards"?r.list.join(", ")||"no hazards":r.lv?HZ[z][r.lv-1][0]:"no risk area"}${r.sig?", "+SIG[z]:""}. ${r.note}.`:"No model data for this spot.";
+};
+</script></body></html>
